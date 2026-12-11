@@ -1,0 +1,27 @@
+{
+  "deployment": {
+    "enabled": true,
+    "providerName": "Front",
+    "languages": ["javascript"],
+    "supportedEndpointRegions": ["global", "eu"],
+    "authentication": {
+      "mode": "apiKey",
+      "identityKeyVaultSecretName": "front-service-id",
+      "keyVaultSecretName": "front-gateway-password"
+    },
+    "routes": {
+      "global": {
+        "smsEndpoint": "https://www.pling.as/psk/push.php",
+        "voiceEndpoint": "https://www.pling.as/psk/push.php",
+        "timeoutMilliseconds": 1500,
+        "retryIntervalSeconds": 30
+      },
+      "eu": {
+        "smsEndpoint": "https://www.pling.as/psk/push.php",
+        "voiceEndpoint": "https://www.pling.as/psk/push.php",
+        "timeoutMilliseconds": 1500,
+        "retryIntervalSeconds": 30
+      }
+    }
+  }
+}

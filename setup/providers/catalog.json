@@ -15,6 +15,11 @@
       "id": "infobip",
       "displayName": "Infobip",
       "file": "infobip.json"
+    },
+    {
+      "id": "front",
+      "displayName": "Front",
+      "file": "front.json"
     }
   ]
 }
