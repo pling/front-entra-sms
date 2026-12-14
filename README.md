@@ -1,81 +1,59 @@
-# External phone provider Azure Functions sample
+# Front SMS for Microsoft Entra ID
 
-This external phone provider (EPP) sample connects Microsoft Entra ID to a phone provider for
-SMS and voice one-time passwords (OTPs). It includes **Infobip, Soprano, and Telesign** adapters
-that use **OAuth through managed identity federation**.
+[English](#english) | [Norsk](#norsk)
 
-Guided setup deploys one regional endpoint with one provider. Choose JavaScript, C#, or Python;
-JavaScript is the default.
+## English
 
-## Quick start
+Microsoft stops delivering SMS codes for multifactor authentication in Entra ID through its own
+SMS service on 1 February 2027 (1 July 2027 for Global Administrators and external users).
+Organisations that want to keep SMS codes must connect their own SMS provider ([Microsoft's announcement](https://learn.microsoft.com/entra/identity/authentication/concept-sms-voice-retirement)).
 
-**[Start onboarding: download and run the setup script](docs/GETTING-STARTED.md#2-download-and-run-the-setup-script)**
+This repository lets Entra ID send the codes through Front Information AS, a Norwegian SMS provider,
+using Microsoft's Bring Your Own Telephony (BYOT). A small Azure Function is installed in the organisation's own Azure subscription with a single
+command in Azure Cloud Shell.
 
-Guided setup creates your application registration, deploys the Azure resources, and configures
-the endpoint. Check the [required access and tools](docs/GETTING-STARTED.md#1-get-ready) first,
-then follow the download-and-run instructions. The guide continues with provider authorization,
-testing, and activation.
+**Guide:** <https://fro.no/entra-id-sms-guide/>
 
-## Features
+### About the code
 
-- One [Send OTP API](docs/CONTRACT.md) for SMS, voice, and evaluation requests.
-- Guided deployment with Azure Functions authentication (Easy Auth), Key Vault, and monitoring.
-- Evaluation mode to check authentication and decryption without sending a message.
+- This is a fork of Microsoft's sample
+  [ExternalPhoneProvider-AzureFunction-Sample](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample).
+  Microsoft's description is in [docs/MICROSOFT-SAMPLE-README.md](docs/MICROSOFT-SAMPLE-README.md),
+  the technical reference in [TECHNICAL.md](TECHNICAL.md).
+- Front has added an adapter for the Front SMS gateway
+  ([javascript/src/functions/providers/front.js](javascript/src/functions/providers/front.js)) and an
+  install script ([front/Install-FrontSms.ps1](front/Install-FrontSms.ps1)).
+- Everything runs in the organisation's own Azure subscription. Front has no access to it or to
+  Entra ID. The Front Service ID and gateway password are stored in the organisation's own Key Vault.
+- For each code, the function sends the mobile number, the code and a reference to Front. Front
+  writes and sends the SMS.
 
-## Prerequisites
+Questions: kontakt@fro.no, +47 22 20 24 00. Licence: [MIT](LICENSE).
 
-- A Microsoft Entra ID tenant and Azure subscription with the required
-  [roles, tools, regional availability, and quota](setup/docs/README.md#prerequisites).
-- A provider account with access to the intended channels and destinations. Check
-  [Microsoft's telephony-provider guidance](https://learn.microsoft.com/entra/identity/authentication/concept-phone-providers)
-  for current availability and onboarding requirements.
-- A separate test environment and resource prefix. Guided setup creates the dedicated application
-  registration for you.
-- A budget for [Azure hosting and provider charges](docs/COST-CALCULATOR.md).
+## Norsk
 
-## Architecture
+Microsoft slutter å levere SMS-koder for flerfaktorautentisering i Entra ID gjennom sin egen
+SMS-tjeneste 1. februar 2027 (1. juli 2027 for globale administratorer og eksterne brukere).
+Virksomheter som vil beholde SMS-kode, må koble til en egen SMS-leverandør ([Microsofts kunngjøring](https://learn.microsoft.com/entra/identity/authentication/concept-sms-voice-retirement)).
 
-![Single-region architecture showing Easy Auth, SendOtp, the Key Vault encryption certificate, outbound OAuth identity, monitoring, and phone delivery](docs/images/single-region-architecture.png)
+Med dette repoet sender Entra ID kodene via Front Information AS, en norsk SMS-leverandør, med
+Microsofts Bring Your Own Telephony (BYOT). En liten
+Azure Function installeres i virksomhetens eget Azure-abonnement med én kommando i Azure Cloud Shell.
 
-[Open the full-size diagram](docs/images/single-region-architecture.svg).
+**Veiledning:** <https://fro.no/entra-id-sms/>
 
-Easy Auth validates the Microsoft caller. The Function decrypts the request and, in live mode,
-submits it to the configured provider. A successful response confirms **provider acceptance**;
-confirm recipient delivery separately.
+### Om koden
 
-## Get started
+- Dette er en fork av Microsofts eksempel
+  [ExternalPhoneProvider-AzureFunction-Sample](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample).
+  Microsofts beskrivelse ligger i [docs/MICROSOFT-SAMPLE-README.md](docs/MICROSOFT-SAMPLE-README.md),
+  den tekniske beskrivelsen i [TECHNICAL.md](TECHNICAL.md).
+- Front har lagt til en kobling mot Fronts SMS Gateway
+  ([javascript/src/functions/providers/front.js](javascript/src/functions/providers/front.js)) og et
+  installasjonsskript ([front/Install-FrontSms.ps1](front/Install-FrontSms.ps1)).
+- Alt kjører i virksomhetens eget Azure-abonnement. Front har ikke tilgang til det eller til
+  Entra ID. Service ID og gateway-passord hos Front ligger i virksomhetens eget Key Vault.
+- For hver kode sender Azure Function-en mobilnummeret, koden og en referanse til Front. Front lager
+  og sender SMS-en.
 
-Follow the **[deployment guide](docs/GETTING-STARTED.md)**:
-
-1. [Prepare access, tools, and budget](docs/GETTING-STARTED.md#1-get-ready).
-2. [Download and run the setup script](docs/GETTING-STARTED.md#2-download-and-run-the-setup-script).
-3. [Authorize the provider and test](docs/GETTING-STARTED.md#3-connect-your-provider-and-test).
-4. [Activate and hand over](docs/GETTING-STARTED.md#4-activate-and-hand-over).
-
-## Documentation
-
-| Task | Guide |
-| --- | --- |
-| Deploy or rerun setup | [Setup reference](setup/docs/README.md) |
-| Configure provider access | [Configuration and validation](docs/ONBOARDING.md) |
-| Understand settings and provider behavior | [Technical reference](TECHNICAL.md) |
-| Resolve a problem | [Troubleshooting](setup/docs/Troubleshooting.md) |
-| Monitor requests and failures | [Monitoring](docs/MONITORING.md) |
-| Review the request and response | [Send OTP API](docs/CONTRACT.md) |
-| Develop or extend the sample | [JavaScript](javascript/README.md), [C#](dotnet/README.md), [Python](python/README.md), or [Telephony provider guide (BYOT)](docs/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md) |
-
-See the [documentation index](docs/README.md) for all guides.
-
-### Advanced deployment guides
-
-- [Multi-region resiliency](docs/MULTI-REGION-RESILIENCY.md).
-- [Configure multiple phone providers](docs/MULTI-PROVIDER-IMPLEMENTATION.md).
-
-## Get help
-
-For provider access and account issues, use your provider's support channel. For Microsoft Entra ID
-configuration, use Microsoft support. Report sample issues in
-[GitHub Issues](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/issues).
-
-Keep credentials, phone numbers, OTPs, encrypted request bodies, and raw provider responses out
-of issues and support requests.
+Spørsmål: kontakt@fro.no, 22 20 24 00. Lisens: [MIT](LICENSE).
