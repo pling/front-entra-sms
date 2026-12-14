@@ -43,10 +43,13 @@ $FrontServiceIdSecretName = 'front-service-id'
 $FrontPasswordSecretName = 'front-gateway-password'
 $FrontEndpointPath = '/api/SendOtp'
 $SmsPolicyUri = 'https://graph.microsoft.com/beta/policies/authenticationMethodsPolicy/authenticationMethodConfigurations/sms'
-$SmsPolicyScope = 'Policy.ReadWrite.AuthenticationMethod'
+$SmsPolicyScope = 'https://graph.microsoft.com/Policy.ReadWrite.AuthenticationMethod'
 $SmsPolicyODataType = '#microsoft.graph.smsAuthenticationMethodConfiguration'
 $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
-$DeviceCodeSlowDownSeconds = 5
+$SignInRedirectUri = 'http://localhost:53535'
+$SignInStateByteCount = 12
+$PkceVerifierByteCount = 48
+$ExpiredSignInCodeError = 70008
 $PolicyPropagationMinutes = 10
 $PolicyPropagationMaxMinutes = 60
 $PolicyPropagationText = "usually within about $PolicyPropagationMinutes minutes, but it can take up to $PolicyPropagationMaxMinutes minutes"
@@ -237,34 +240,75 @@ function Set-FrontCredentials($Installation) {
     Write-Host 'Service ID and password saved. The Azure Function uses them from the next SMS code.' -ForegroundColor Green
 }
 
-function Request-FrontToken([string] $TenantId, [string] $Endpoint, [hashtable] $Form) {
-    return Invoke-RestMethod -Method POST -Uri "https://login.microsoftonline.com/$TenantId/oauth2/v2.0/$Endpoint" -Body $Form -SkipHttpErrorCheck
+function ConvertTo-FrontBase64Url([byte[]] $Bytes) {
+    return [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
 
-function Wait-FrontDeviceToken([string] $TenantId, $DeviceCode) {
-    $interval = [int]$DeviceCode.interval
-    $deadline = [DateTime]::UtcNow.AddSeconds([int]$DeviceCode.expires_in)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Seconds $interval
-        $response = Request-FrontToken $TenantId 'token' @{
-            grant_type = 'urn:ietf:params:oauth:grant-type:device_code'; client_id = $GraphClientId; device_code = $DeviceCode.device_code
-        }
-        if ($response.PSObject.Properties['access_token']) { return $response.access_token }
-        if ($response.error -eq 'slow_down') { $interval += $DeviceCodeSlowDownSeconds }
-        elseif ($response.error -ne 'authorization_pending') { throw "Sign-in failed: $($response.error_description)" }
+function New-FrontRandomText([int] $ByteCount) {
+    return ConvertTo-FrontBase64Url ([Security.Cryptography.RandomNumberGenerator]::GetBytes($ByteCount))
+}
+
+function Get-FrontCodeChallenge([string] $Verifier) {
+    return ConvertTo-FrontBase64Url ([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($Verifier)))
+}
+
+function Get-FrontSignInUrl([string] $TenantId, [string] $State, [string] $Verifier) {
+    $query = [ordered]@{
+        client_id = $GraphClientId; response_type = 'code'; redirect_uri = $SignInRedirectUri; scope = $SmsPolicyScope
+        state = $State; code_challenge = (Get-FrontCodeChallenge $Verifier); code_challenge_method = 'S256'; prompt = 'select_account'
     }
-    throw 'The sign-in code expired. Run the command again.'
+    $pairs = $query.GetEnumerator() | ForEach-Object { "$($_.Key)=$([Uri]::EscapeDataString($_.Value))" }
+    return "https://login.microsoftonline.com/$TenantId/oauth2/v2.0/authorize?$($pairs -join '&')"
+}
+
+function Get-FrontAddressValue([string] $Address, [string] $Name) {
+    if ($Address -notmatch "[?&#]$Name=([^&#\s]+)") { return $null }
+    return [Uri]::UnescapeDataString($Matches[1].Replace('+', ' '))
+}
+
+function Read-FrontSignInCode([string] $State) {
+    while ($true) {
+        $address = (Read-Host 'Address of the page' -MaskInput).Trim()
+        if (-not $address) { throw 'No address was entered, so Entra ID was not changed. Run the command again to sign in.' }
+        $failure = Get-FrontAddressValue $address 'error_description'
+        if ($failure) { throw "Sign-in failed: $failure" }
+        $code = Get-FrontAddressValue $address 'code'
+        if ($code -and (Get-FrontAddressValue $address 'state') -ceq $State) { return $code }
+        Write-Warning "That is not the address of the page you ended on after this sign-in. It starts with $SignInRedirectUri/?code="
+    }
+}
+
+function Request-FrontGraphToken([string] $TenantId, [string] $Code, [string] $Verifier) {
+    return Invoke-RestMethod -Method POST -Uri "https://login.microsoftonline.com/$TenantId/oauth2/v2.0/token" -SkipHttpErrorCheck -Body @{
+        grant_type = 'authorization_code'; client_id = $GraphClientId; code = $Code; redirect_uri = $SignInRedirectUri
+        code_verifier = $Verifier; scope = $SmsPolicyScope
+    }
+}
+
+function Test-FrontSignInCodeExpired($Response) {
+    return $Response.PSObject.Properties['error_codes'] -and $Response.error_codes -contains $ExpiredSignInCodeError
+}
+
+function Get-FrontGraphToken([string] $TenantId, [string] $State, [string] $Verifier) {
+    while ($true) {
+        $response = Request-FrontGraphToken $TenantId (Read-FrontSignInCode $State) $Verifier
+        if ($response.PSObject.Properties['access_token']) { return $response.access_token }
+        if (-not (Test-FrontSignInCodeExpired $response)) { throw "Sign-in failed: $($response.error_description)" }
+        Write-Warning 'That address was more than a minute old. Open the sign-in address above once more and paste the new address.'
+    }
 }
 
 function Connect-FrontGraph([string] $TenantId) {
     Write-FrontStep 'Sign in to change the Entra ID SMS policy'
-    $deviceCode = Request-FrontToken $TenantId 'devicecode' @{ client_id = $GraphClientId; scope = "https://graph.microsoft.com/$SmsPolicyScope" }
-    if (-not $deviceCode.PSObject.Properties['device_code']) { throw "Microsoft did not issue a sign-in code: $($deviceCode.error_description)" }
-    Write-Host "Open $($deviceCode.verification_uri) in a new browser tab and enter the code " -NoNewline
-    Write-Host $deviceCode.user_code -ForegroundColor Yellow
-    Write-Host 'Sign in with the same administrator account. If Microsoft asks for permission, accept it.'
-    Write-Host 'Waiting for the sign-in...'
-    $script:GraphToken = Wait-FrontDeviceToken $TenantId $deviceCode
+    $state = New-FrontRandomText $SignInStateByteCount
+    $verifier = New-FrontRandomText $PkceVerifierByteCount
+    Write-Host '1. Open this address in a new browser tab (hold Ctrl and click it) and sign in with the same administrator account:'
+    Write-Host "`n$(Get-FrontSignInUrl $TenantId $state $verifier)`n" -ForegroundColor Yellow
+    Write-Host '2. If Microsoft asks for permission, accept it. The browser then shows an error page saying it cannot reach localhost.'
+    Write-Host '   That is expected. Nothing is installed on your computer.'
+    Write-Host '3. Within a minute, copy the whole address of that page from the address bar, paste it here, and press Enter.'
+    Write-Host '   It is shown as asterisks.'
+    $script:GraphToken = Get-FrontGraphToken $TenantId $state $verifier
     Write-Host 'Signed in.' -ForegroundColor Green
 }
 

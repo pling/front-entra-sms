@@ -15,6 +15,8 @@ $global:FrontHostName = 'front-epp-func-12345678.azurewebsites.net'
 $global:FrontEndpointUrl = "https://$global:FrontHostName/api/SendOtp"
 $global:FrontServiceId = '14930'
 $global:FrontPassword = 'Unit-Test-Password-1'
+$global:FrontAuthorizationCode = '1.AXoA-unit_test.code'
+$global:FrontPolicyScope = 'https://graph.microsoft.com/Policy.ReadWrite.AuthenticationMethod'
 
 function Assert($Condition, [string] $Message) {
     if (-not $Condition) { throw $Message }
@@ -39,8 +41,10 @@ function Reset-TestState([string[]] $Answers = @(), [string[]] $ApplicationIds =
         Patches = [Collections.Generic.List[string]]::new()
         Policy = [pscustomobject]@{ state = 'enabled'; telecomProviderSettings = $null }
         GraphConnections = 0
-        PendingPolls = 2
+        SignInUrl = ''
+        SignInAddresses = [Collections.Generic.Queue[string]]::new()
         TokenError = ''
+        ExpiredCodes = 0
         PolicyIgnoresPatch = $false
         BackupWriteFails = $false
     }
@@ -71,28 +75,56 @@ function global:az {
     }
 }
 
+function Get-SignInQuery {
+    $query = @{}
+    foreach ($pair in ([Uri]$global:FrontTest.SignInUrl).Query.TrimStart('?').Split('&')) {
+        $name, $value = $pair.Split('=', 2)
+        $query[$name] = [Uri]::UnescapeDataString($value)
+    }
+    return $query
+}
+
+function Get-RedirectAddress([string] $State) {
+    return "http://localhost:53535/?code=$global:FrontAuthorizationCode&state=$State&session_state=cccccccc-cccc-cccc-cccc-cccccccccccc"
+}
+
+function Get-SignInAddress {
+    if ($global:FrontTest.SignInAddresses.Count) { return $global:FrontTest.SignInAddresses.Dequeue() }
+    return Get-RedirectAddress (Get-SignInQuery).state
+}
+
+function Assert-VerifierMatchesChallenge([string] $Verifier) {
+    $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($Verifier))
+    $challenge = [Convert]::ToBase64String($hash).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    Assert ($challenge -ceq (Get-SignInQuery).code_challenge) 'Redeem the code with the verifier whose hash was sent in the sign-in address.'
+}
+
+function global:Write-Host {
+    $address = $args | Where-Object { $_ -is [string] -and $_ -like '*oauth2/v2.0/authorize?*' } | Select-Object -First 1
+    if ($address) { $global:FrontTest.SignInUrl = $address.Trim() }
+    Microsoft.PowerShell.Utility\Write-Host @args
+}
+
 function global:Read-Host([string] $Prompt, [switch] $MaskInput) {
+    if ($Prompt -like 'Address*') { return Get-SignInAddress }
     if (-not $global:FrontTest.Answers.Count) { throw "Unexpected prompt: $Prompt" }
     return $global:FrontTest.Answers.Dequeue()
 }
 
-function global:Start-Sleep { }
-
 function global:Invoke-RestMethod([string] $Method, [string] $Uri, $Body, [hashtable] $Headers, [string] $ContentType, [switch] $SkipHttpErrorCheck) {
-    if ($Uri -like '*/oauth2/v2.0/devicecode') {
-        $global:FrontTest.GraphConnections++
-        Assert ($Body.scope -ceq 'https://graph.microsoft.com/Policy.ReadWrite.AuthenticationMethod') 'Request only the SMS policy permission.'
-        return [pscustomobject]@{ device_code = 'device'; user_code = 'ABCD1234'; verification_uri = 'https://login.microsoft.com/device'; interval = 1; expires_in = 900 }
-    }
     if ($Uri -like '*/oauth2/v2.0/token') {
-        if ($global:FrontTest.PendingPolls -gt 0) {
-            $global:FrontTest.PendingPolls--
-            return [pscustomobject]@{ error = 'authorization_pending'; error_description = 'pending' }
+        $global:FrontTest.GraphConnections++
+        Assert ($Uri -like "*/$global:FrontTenant/*" -and $Body.grant_type -ceq 'authorization_code' -and $Body.code -ceq $global:FrontAuthorizationCode) 'Redeem the pasted code in the signed-in tenant.'
+        Assert ($Body.scope -ceq $global:FrontPolicyScope -and $Body.redirect_uri -ceq (Get-SignInQuery).redirect_uri) 'Request only the SMS policy permission, with the redirect address used at sign-in.'
+        Assert-VerifierMatchesChallenge $Body.code_verifier
+        if ($global:FrontTest.ExpiredCodes -gt 0) {
+            $global:FrontTest.ExpiredCodes--
+            return [pscustomobject]@{ error = 'invalid_grant'; error_description = 'expired'; error_codes = @(70008) }
         }
         if ($global:FrontTest.TokenError) { return [pscustomobject]@{ error = $global:FrontTest.TokenError; error_description = 'declined' } }
         return [pscustomobject]@{ access_token = 'graph-token' }
     }
-    Assert ($Headers.Authorization -ceq 'Bearer graph-token') 'Call Graph with the device-code token.'
+    Assert ($Headers.Authorization -ceq 'Bearer graph-token') 'Call Graph with the token from the sign-in.'
     if ($Method -eq 'PATCH') {
         Assert (($Body | ConvertFrom-Json).'@odata.type' -ceq '#microsoft.graph.smsAuthenticationMethodConfiguration') 'Graph ignores SMS provider settings without the configuration type, so every PATCH must name it.'
         $global:FrontTest.Patches.Add($Body)
@@ -161,6 +193,9 @@ try {
     $backup = @(Get-PolicyBackups)[0]
     Assert ($backup -and ($global:FrontTest.SecretValues[$backup] | ConvertFrom-Json).state -ceq 'enabled') 'Back up the full SMS policy in Key Vault, because Cloud Shell deletes local files when the session ends.'
     Assert ($global:FrontTest.Answers.Count -eq 0) 'Consume every expected answer.'
+    $signIn = Get-SignInQuery
+    Assert ($global:FrontTest.SignInUrl -like "https://login.microsoftonline.com/$global:FrontTenant/oauth2/v2.0/authorize?*" -and $signIn.response_type -ceq 'code') 'Sign in with an authorization code in the browser, because security defaults and Conditional Access commonly block device-code sign-in.'
+    Assert ($signIn.scope -ceq $global:FrontPolicyScope -and $signIn.code_challenge_method -ceq 'S256' -and $signIn.redirect_uri -cmatch '^http://localhost:\d+$') 'Ask only for the SMS policy permission and return to a localhost address that needs no web server.'
 
     Reset-TestState @($global:FrontServiceId, $global:FrontPassword, $global:FrontPassword, 'n')
     Invoke-Install
@@ -229,6 +264,27 @@ try {
     Assert-Throws { Invoke-Install } 'Sign-in failed'
     Assert ($global:FrontTest.Patches.Count -eq 0) 'A declined sign-in leaves Entra ID unchanged.'
 
+    Reset-TestState @('2', 'y') @($global:FrontAppId)
+    $global:FrontTest.SignInAddresses.Enqueue('https://portal.azure.com/#home')
+    $global:FrontTest.SignInAddresses.Enqueue((Get-RedirectAddress 'state-of-an-earlier-attempt'))
+    Invoke-Install
+    Assert ($global:FrontTest.SignInAddresses.Count -eq 0 -and $global:FrontTest.GraphConnections -eq 1 -and $global:FrontTest.Patches.Count -eq 1) 'A wrong address or one from an earlier attempt is asked for again instead of being redeemed.'
+
+    Reset-TestState @('2') @($global:FrontAppId)
+    $global:FrontTest.SignInAddresses.Enqueue('localhost:53535/?error=access_denied&error_description=The+user+declined+the+permission.&state=x')
+    Assert-Throws { Invoke-Install } 'Sign-in failed: The user declined the permission\.'
+    Assert ($global:FrontTest.GraphConnections -eq 0 -and $global:FrontTest.Patches.Count -eq 0) 'A refusal reported in the pasted address stops before any token request.'
+
+    Reset-TestState @('2', 'y') @($global:FrontAppId)
+    $global:FrontTest.ExpiredCodes = 1
+    Invoke-Install
+    Assert ($global:FrontTest.GraphConnections -eq 2 -and $global:FrontTest.Patches.Count -eq 1) 'Microsoft accepts the pasted code for about a minute only, so a slower paste asks for a fresh address instead of ending the run.'
+
+    Reset-TestState @('2') @($global:FrontAppId)
+    $global:FrontTest.SignInAddresses.Enqueue('')
+    Assert-Throws { Invoke-Install } 'No address was entered'
+    Assert ($global:FrontTest.Patches.Count -eq 0) 'An administrator who cannot finish the sign-in gets out with Enter, and Entra ID stays unchanged.'
+
     Reset-TestState @('0') @($global:FrontAppId)
     Invoke-Install
     Assert ($global:FrontTest.SetupCalls.Count -eq 0 -and $global:FrontTest.Patches.Count -eq 0 -and $global:FrontTest.GraphConnections -eq 0) 'Cancel at the menu without changes.'
@@ -250,6 +306,6 @@ try {
 }
 finally {
     Remove-Item -LiteralPath $script:Directory -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path Function:\az, Function:\Read-Host, Function:\Start-Sleep, Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
-    Remove-Variable -Name FrontTest, FrontTenant, FrontSubscription, FrontAppId, FrontSecondAppId, FrontVaultName, FrontHostName, FrontEndpointUrl, FrontServiceId, FrontPassword -Scope Global -ErrorAction SilentlyContinue
+    Remove-Item -Path Function:\az, Function:\Read-Host, Function:\Write-Host, Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
+    Remove-Variable -Name FrontTest, FrontTenant, FrontSubscription, FrontAppId, FrontSecondAppId, FrontVaultName, FrontHostName, FrontEndpointUrl, FrontServiceId, FrontPassword, FrontAuthorizationCode, FrontPolicyScope -Scope Global -ErrorAction SilentlyContinue
 }
