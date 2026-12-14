@@ -47,6 +47,9 @@ jobs:
       - name: Test deployment progress without Azure access
         shell: pwsh
         run: ./setup/tests/Progress.Tests.ps1
+      - name: Test the Front install script without Azure access
+        shell: pwsh
+        run: ./front/tests/Install-FrontSms.Tests.ps1  
       - name: Compile Bicep without deploying
         shell: pwsh
         run: |
