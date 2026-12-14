@@ -19,6 +19,10 @@
     Press Enter at the new application name prompt to use EPP Application.
     New applications use an alphabetized provider list and are created only after deployment approval.
     Required for unattended setup.
+.PARAMETER NewApplicationDisplayName
+    Create a new application with this display name without showing the application picker
+    or the name prompt. Cannot be combined with ApplicationId. The application is still created
+    only after deployment approval.
 .PARAMETER SourceRepository
     Public GitHub owner/repository containing the setup files. Use with SourceRef to test a fork.
 .PARAMETER PackageReleaseTag
@@ -45,6 +49,9 @@
     Install the Azure CLI Bicep component after explicit opt-in.
 .PARAMETER ForceAuthentication
     Require fresh tenant-specific Azure CLI device-code sign-in. Graph reuses that CLI session.
+.PARAMETER OmitCustomerHandoff
+    Leave out the credential and policy instructions after deployment, for a caller script that
+    stores the provider credentials and updates the policy itself.
 .PARAMETER PassThru
     Return the structured deployment result in addition to console output. The summary JSON is
     saved whether or not this switch is supplied.
@@ -69,6 +76,7 @@ param(
     [string] $TenantId,
     [string] $SubscriptionId,
     [string] $ApplicationId,
+    [string] $NewApplicationDisplayName,
     [string] $Location,
     [string] $Provider,
     [string] $EndpointRegion,
@@ -92,7 +100,8 @@ param(
     [switch] $InstallPrerequisites,
     [switch] $ForceAuthentication,
     [switch] $ApproveDeployment,
-    [switch] $PassThru
+    [switch] $PassThru,
+    [switch] $OmitCustomerHandoff
 )
 
 $ErrorActionPreference = 'Stop'

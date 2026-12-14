@@ -1,6 +1,6 @@
 # Documentation
 
-[Sample overview](../README.md) | [Get started](GETTING-STARTED.md)
+[Sample overview](MICROSOFT-SAMPLE-README.md) | [Get started](GETTING-STARTED.md)
 
 ## Deploy and configure
 

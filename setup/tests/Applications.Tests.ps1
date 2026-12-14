@@ -271,6 +271,16 @@ try {
             Assert (($script:Messages -join "`n").Contains("Create '$script:ApplicationName' after approval")) 'Show the exact application creation action in the final plan.'
             Assert ($script:Answers.Count -eq 0 -and -not (Test-Path -LiteralPath $Directory)) 'Do not write deployment output before approval.'
         }
+        Reset-TestState @('soprano', 'No')
+        Assert ($null -eq (Invoke-EppSetup @setup -NewApplicationDisplayName $script:ApplicationName)) 'Declining the plan for a named new application must cancel.'
+        Assert (-not ($script:Prompts | Where-Object { $_ -like 'Application number*' -or $_ -like 'New application display name*' })) 'A supplied new application name skips the application picker and name prompt.'
+        Assert ($script:PlanInputs.NewApplicationDisplayName -ceq $script:ApplicationName -and -not $script:PlanInputs.ApplicationId) 'Plan the supplied name as a new application.'
+        Assert ($script:Creates -eq 0 -and $script:Answers.Count -eq 0) 'A named new application is still created only after approval.'
+        Reset-TestState @()
+        Assert-Throws { Invoke-EppSetup @setup -NewApplicationDisplayName $script:ApplicationName -ApplicationId $script:ExistingAppId } 'cannot be combined'
+        Reset-TestState @()
+        Assert-Throws { Invoke-EppSetup @setup -NewApplicationDisplayName "bad`nname" } 'nonempty value'
+        Assert ($script:Creates -eq 0) 'Reject an invalid supplied application name before any change.'
         Reset-TestState @('0')
         Assert ($null -eq (Invoke-EppSetup @setup)) 'Allow cancellation in the application picker.'
         Assert ($null -eq $script:PlanInputs -and $script:Creates -eq 0) 'Early cancellation must stop before plan approval or creation.'

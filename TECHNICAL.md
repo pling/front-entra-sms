@@ -19,7 +19,7 @@ or [multi-provider guide](docs/MULTI-PROVIDER-IMPLEMENTATION.md).
 
 ## Single-region architecture
 
-See the [architecture diagram](README.md#architecture).
+See the [architecture diagram](docs/MICROSOFT-SAMPLE-README.md#architecture).
 Microsoft Entra ID sends an authenticated, encrypted request. Easy Auth validates the caller
 before the Function validates and decrypts the request.
 

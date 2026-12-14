@@ -1803,6 +1803,7 @@ function Show-EppDeploymentResult {
     Write-Host "Service plan: $($Inputs.ServicePlan)"
     Write-Host "Deployment details: $ResultPath"
     Write-Host 'Certificate renewal is manual. Track the expiry in the deployment details and coordinate the Entra certificate update before expiry.' -ForegroundColor Yellow
+    if ($Inputs['OmitCustomerHandoff']) { return }
 
     if ($ProviderConfiguration.AuthenticationMode -eq 'oauth') {
         Write-Host "`nPending operation" -ForegroundColor Yellow
@@ -2928,6 +2929,9 @@ function Invoke-EppSetup {
         Enter at the picker or manual client-ID prompt defaults to creating a new application.
         The new application display name defaults to EPP Application when Enter is pressed.
         A new application is created only after final deployment approval. Required in noninteractive mode.
+    .PARAMETER NewApplicationDisplayName
+        Plan a new application with this display name without the application picker or name prompt.
+        Cannot be combined with ApplicationId. The application is created only after final deployment approval.
     .PARAMETER Provider
         Provider name, never a numbered selection. When omitted interactively, read the app's
         allowed-tenants configuration: enter a name if none match, confirm one match, or choose
@@ -2967,6 +2971,9 @@ function Invoke-EppSetup {
         Versioned Key Vault certificate URL for reuse, not a public certificate or secret value.
     .PARAMETER KeyVaultSubscriptionId
         Subscription containing the reused certificate. Defaults to the deployment subscription.
+    .PARAMETER OmitCustomerHandoff
+        Leave out the credential and policy instructions after deployment, for a caller script that
+        stores the provider credentials and updates the policy itself.
     .PARAMETER ForceAuthentication
         Explicitly request a new Azure CLI device-code sign-in. Omit in Cloud Shell to reuse
         its existing login. Graph always uses the resulting CLI session, never a separate SDK login.
@@ -2991,8 +2998,8 @@ function Invoke-EppSetup {
     #>
     [CmdletBinding()]
     param(
-        [string] $TenantId, [string] $SubscriptionId, [string] $ApplicationId, [string] $Location,
-        [string] $Provider, [string] $EndpointRegion,
+        [string] $TenantId, [string] $SubscriptionId, [string] $ApplicationId, [string] $NewApplicationDisplayName,
+        [string] $Location, [string] $Provider, [string] $EndpointRegion,
         [string] $ResourcePrefix,
         [string] $Language = 'javascript',
         [string] $PackageReleaseTag,
@@ -3008,7 +3015,7 @@ function Invoke-EppSetup {
         [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$')]
         [string] $SourceRepository = 'Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample',
         [switch] $NonInteractive, [switch] $InstallPrerequisites,
-        [switch] $ForceAuthentication, [switch] $ApproveDeployment, [switch] $PassThru
+        [switch] $ForceAuthentication, [switch] $ApproveDeployment, [switch] $PassThru, [switch] $OmitCustomerHandoff
     )
 
     if ($NonInteractive -and $ForceAuthentication) {
@@ -3045,17 +3052,30 @@ function Invoke-EppSetup {
             SourceRevision = $sourceRevision
             TenantId = $azureContext.TenantId
             SubscriptionId = $azureContext.SubscriptionId
+            OmitCustomerHandoff = [bool]$OmitCustomerHandoff
         }
-        $inputs.ApplicationId = Select-EppApplication -Inputs $inputs -ApplicationId $ApplicationId -NonInteractive:$NonInteractive `
-            -InstallPrerequisites:$InstallPrerequisites -ForceAuthentication:$ForceAuthentication
-        if (-not $inputs.ApplicationId) {
-            Write-Host 'Cancelled. No Azure resources or application credentials were changed.' -ForegroundColor Yellow
-            return
+        $createNamedApplication = -not [string]::IsNullOrWhiteSpace($NewApplicationDisplayName)
+        if ($createNamedApplication -and -not [string]::IsNullOrWhiteSpace($ApplicationId)) {
+            throw '-NewApplicationDisplayName cannot be combined with -ApplicationId.'
         }
-        if ($inputs.ApplicationId -ceq 'create') {
+        if ($createNamedApplication) {
             $inputs.ApplicationId = $null
-            $inputs.NewApplicationDisplayName = Read-EppInput -Name ApplicationDisplayName -Kind ApplicationName `
-                -PromptName 'New application display name' -DefaultValue 'EPP Application'
+            $inputs.NewApplicationDisplayName = Read-EppInput -Name NewApplicationDisplayName -Value $NewApplicationDisplayName `
+                -Kind ApplicationName -NonInteractive
+            $null = Connect-EppGraphAccount -Inputs $inputs -ForceAuthentication:$ForceAuthentication
+        }
+        else {
+            $inputs.ApplicationId = Select-EppApplication -Inputs $inputs -ApplicationId $ApplicationId -NonInteractive:$NonInteractive `
+                -InstallPrerequisites:$InstallPrerequisites -ForceAuthentication:$ForceAuthentication
+            if (-not $inputs.ApplicationId) {
+                Write-Host 'Cancelled. No Azure resources or application credentials were changed.' -ForegroundColor Yellow
+                return
+            }
+            if ($inputs.ApplicationId -ceq 'create') {
+                $inputs.ApplicationId = $null
+                $inputs.NewApplicationDisplayName = Read-EppInput -Name ApplicationDisplayName -Kind ApplicationName `
+                    -PromptName 'New application display name' -DefaultValue 'EPP Application'
+            }
         }
         if (-not [string]::IsNullOrWhiteSpace($Location) -or $NonInteractive) {
             $Location = Read-EppInput -Name Location -Value $Location -Kind Location -NonInteractive

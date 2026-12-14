@@ -178,6 +178,11 @@ try {
         $text = $script:Messages -join "`n"
         Assert ($text.Contains('Customer action required') -and $text.Contains('sample-api-key-id') -and $text.Contains('sample-api-key-secret') -and
             $text.Contains('Live provider delivery has not been validated') -and -not $text.Contains('authorize application')) 'Disclose credential handoff and validation limits, not OAuth authorization.'
+        $script:Messages.Clear()
+        Show-EppDeploymentResult -Inputs (@{} + $inputs + @{ OmitCustomerHandoff = $true }) -Names $names -ProviderConfiguration $provider -EndpointUrl 'https://unit.azurewebsites.net/api/SendOtp' -ResultPath 'deployment.json'
+        $text = $script:Messages -join "`n"
+        Assert ($text.Contains('https://unit.azurewebsites.net/api/SendOtp') -and -not $text.Contains('Customer action required') -and
+            -not $text.Contains('Next steps')) 'A caller that stores credentials and updates the policy itself gets the result without the manual handoff.'
         Assert (@(Get-EppResourceRows -Names $names -ServicePlan FC1 -OAuth:$false | Where-Object Resource -eq 'Outbound identity').Count -eq 0) 'Do not plan an OAuth identity for API-key providers.'
         Assert (@(Get-EppResourceProviderRequirements -OAuth:$false | Where-Object Namespace -eq 'Microsoft.ManagedIdentity').Count -eq 0) 'API-key provisioning must not register an unused OAuth resource provider.'
 
